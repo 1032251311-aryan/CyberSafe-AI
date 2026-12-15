@@ -31,7 +31,7 @@ generateBtn.addEventListener("click",async()=>{
   generateBtn.disabled=true;
   generateBtn.textContent="Generating your poster…";
   try{
-    const response=await fetch("http://localhost:3000/api/generate",{
+    const response=await fetch("https://cybersafe-ai-bfsc.onrender.com/api/generate",{
       method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify({topic:topicSelect.value,audience:audienceSelect.value,customText:customText.value.trim()})
     });
