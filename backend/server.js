@@ -6,45 +6,48 @@ import path from "path";
 import { fileURLToPath } from "url";
 import Groq from "groq-sdk";
 
-// Get the current folder path
+// Load environment variables
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// Load environment variables from backend/.env
 dotenv.config({
-    path: path.join(__dirname, ".env"),
-    override: true
+  path: path.join(__dirname, ".env")
 });
 
-// Create Express application
+// Check API key
+if (!process.env.GROQ_API_KEY) {
+  console.error("ERROR: GROQ_API_KEY is missing!");
+  process.exit(1);
+}
+
+// Initialize application
 const app = express();
 
-// Middleware
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: "10kb" }));
 
-// Initialize Groq AI
+// Initialize Groq
 const groq = new Groq({
-    apiKey: process.env.GROQ_API_KEY
+  apiKey: process.env.GROQ_API_KEY
 });
 
-// Homepage / backend health check
+// Backend health check
 app.get("/", (req, res) => {
-    res.send("CyberSafe AI backend is running!");
+  res.status(200).send("CyberSafe AI backend is running!");
 });
 
-// AI poster generation route
+// AI poster generation
 app.post("/api/generate", async (req, res) => {
-    try {
-        const { topic, audience, customText } = req.body;
+  try {
+    const { topic, audience, customText } = req.body || {};
 
-        if (!topic || !audience) {
-            return res.status(400).json({
-                error: "Please select a topic and audience."
-            });
-        }
+    if (!topic || !audience) {
+      return res.status(400).json({
+        error: "Please select a cybersecurity topic and audience."
+      });
+    }
 
-        const prompt = `
+    const prompt = `
 You are a professional cybersecurity awareness content creator.
 
 Create content for a cybersecurity awareness poster.
@@ -54,78 +57,97 @@ Target Audience: ${audience}
 Additional Message: ${customText || "None"}
 
 Generate:
-1. A short powerful headline.
+1. A short, powerful headline.
 2. A meaningful awareness subtitle.
 3. Exactly four simple cybersecurity safety tips.
 
-Return ONLY valid JSON in this format:
-
+Return a JSON object with exactly these fields:
 {
-    "title": "Your headline",
-    "subtitle": "Your awareness message",
-    "tips": [
-        "First safety tip",
-        "Second safety tip",
-        "Third safety tip",
-        "Fourth safety tip"
-    ]
+  "title": "Your headline",
+  "subtitle": "Your awareness message",
+  "tips": [
+    "First safety tip",
+    "Second safety tip",
+    "Third safety tip",
+    "Fourth safety tip"
+  ]
 }
 
-Use simple English and accurate cybersecurity advice.
-Do not include Markdown or explanations.
+Rules:
+- Use simple English.
+- Give accurate cybersecurity advice.
+- Keep the headline short.
+- Make the advice relevant to the selected audience.
+- Do not include Markdown or explanations.
 `;
 
-        const completion = await groq.chat.completions.create({
-            messages: [
-                {
-                    role: "user",
-                    content: prompt
-                }
-            ],
-            model: "openai/gpt-oss-20b",
-            temperature: 0.7,
-            max_completion_tokens: 500
-        });
+    console.log("Generating poster:", { topic, audience });
 
-        const aiText = completion.choices[0].message.content;
-
-        if (!aiText) {
-            throw new Error("AI returned an empty response.");
+    const completion = await groq.chat.completions.create({
+      model: "openai/gpt-oss-20b",
+      messages: [
+        {
+          role: "system",
+          content: "You create accurate cybersecurity awareness poster content. Return only valid JSON."
+        },
+        {
+          role: "user",
+          content: prompt
         }
+      ],
+      reasoning_effort: "low",
+      response_format: {
+        type: "json_object"
+      },
+      max_completion_tokens: 1200,
+      temperature: 0.3
+    });
 
-        const jsonText = aiText.match(/\{[\s\S]*\}/);
+    const aiText = completion.choices?.[0]?.message?.content;
 
-        if (!jsonText) {
-            throw new Error("AI did not return valid JSON.");
-        }
+    console.log("Groq response received.");
 
-        const result = JSON.parse(jsonText[0]);
+    if (!aiText || !aiText.trim()) {
+      console.error("Empty AI response:", JSON.stringify(completion));
 
-        // Validate AI response
-        if (
-            typeof result.title !== "string" ||
-            typeof result.subtitle !== "string" ||
-            !Array.isArray(result.tips) ||
-            result.tips.length !== 4 ||
-            !result.tips.every(tip => typeof tip === "string")
-        ) {
-            throw new Error("AI response format is incorrect.");
-        }
-
-        res.json(result);
-
-    } catch (error) {
-        console.error("GROQ AI ERROR:", error);
-
-        res.status(500).json({
-            error: error.message || "Unable to generate poster content."
-        });
+      return res.status(502).json({
+        error: "Groq returned an empty response. Please try again."
+      });
     }
+
+    const result = JSON.parse(aiText);
+
+    // Validate AI response
+    if (
+      typeof result.title !== "string" ||
+      typeof result.subtitle !== "string" ||
+      !Array.isArray(result.tips) ||
+      result.tips.length !== 4 ||
+      !result.tips.every(tip => typeof tip === "string")
+    ) {
+      throw new Error("AI returned an incorrect poster format.");
+    }
+
+    console.log("Poster generated successfully.");
+
+    return res.status(200).json({
+      title: result.title,
+      subtitle: result.subtitle,
+      tips: result.tips
+    });
+
+  } catch (error) {
+    console.error("GROQ AI ERROR:", error);
+
+    return res.status(500).json({
+      error: error.message || "Unable to generate poster content."
+    });
+  }
 });
 
-// Start backend server
+// Start server
 const PORT = process.env.PORT || 3000;
 
 app.listen(PORT, "0.0.0.0", () => {
-    console.log(`CyberSafe AI backend running on port ${PORT}`);
+  console.log(`CyberSafe AI backend running on port ${PORT}`);
 });
